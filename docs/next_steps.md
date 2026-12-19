@@ -11,8 +11,5 @@ Left for you:
    explain every design choice in an interview. Copy `.env.example` to
    `.env`, add your Gemini key, then `python -m policy_qa.ingest --reset` and
    `uvicorn policy_qa.api:app --reload`.
-2. **Copilot.** Use it for your next change (for example the judge prompt fix
-   in "What I'd do next") and record one or two suggestions you rejected or
-   corrected in the README's "Using GitHub Copilot" section.
-3. **Optional:** a Groq key as the `BACKUP_API_KEY` secret, a short screen
+2. **Optional:** a Groq key as the `BACKUP_API_KEY` secret, a short screen
    recording for the README, pin the repo, add it to LinkedIn Featured.

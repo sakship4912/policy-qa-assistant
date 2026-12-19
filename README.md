@@ -205,10 +205,6 @@ recorded as unscored instead of stopping the run.
 - `data/premiums.csv` is illustrative sample data, not a real rate card.
 - `tests/fixtures/demo_*.pdf` are fictional documents used only by the unit tests.
 
-## Using GitHub Copilot
-
-_[One or two suggestions you rejected or corrected, and why.]_
-
 ## What I'd do next
 
 - Hybrid keyword (BM25) + vector retrieval and a reranker, aimed at the

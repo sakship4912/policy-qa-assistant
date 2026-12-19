@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import time
 
 from .llm import LLMError, Provider, RetryableLLMError
 from .prompting import InvalidOutputError, format_context, load_prompt, parse_json_object
 from .retrieve import RetrievedChunk
 
-JUDGE_PROMPT = "judge_v1"
+JUDGE_PROMPT = os.getenv("JUDGE_PROMPT", "judge_v2")
 
 
 def _pages(items) -> set[tuple[str, int]]:

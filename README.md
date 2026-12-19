@@ -88,7 +88,7 @@ Results are saved by every run as `evals/results/<timestamp>.json`.
 | Tool use | `get_premium` called with the right arguments | 3/3 |
 | Grounding | LLM-as-a-Judge: every claim supported by the retrieved chunks | 14/14 judged answers |
 
-Judge prompt: [`policy_qa/prompts/judge_v1.txt`](policy_qa/prompts/judge_v1.txt).
+Judge prompt: [`policy_qa/prompts/judge_v1.txt`](policy_qa/prompts/judge_v1.txt); `judge_v2` (now the default) gave the same scores, see Using GitHub Copilot below.
 Hand spot check of 5 verdicts: 4/5 agreed ([evals/spot_check.md](evals/spot_check.md)).
 One judge miss is already known: for s07 the model said maternity **is**
 covered, citing the maternity *definition* on page 5, while the exclusion
@@ -205,13 +205,38 @@ recorded as unscored instead of stopping the run.
 - `data/premiums.csv` is illustrative sample data, not a real rate card.
 - `tests/fixtures/demo_*.pdf` are fictional documents used only by the unit tests.
 
+## Using GitHub Copilot
+
+The grounding judge's second prompt, [`judge_v2.txt`](policy_qa/prompts/judge_v2.txt),
+was drafted with GitHub Copilot Chat in VS Code (Ask mode). The spot check
+had shown the judge passing a wrong answer ("maternity is covered", based on
+a definition page), so I asked Copilot to make a yes/no coverage claim count
+as unsupported unless the passages contain an explicit coverage or exclusion
+clause, and to keep the placeholders, the escaped `{{ }}` braces and the JSON
+keys the same.
+
+Before keeping it I checked that `{context}`, `{question}` and `{answer}`
+were intact, that every literal brace was still doubled (a single brace
+breaks Python's `str.format`), and that the output keys were unchanged. All
+three held, so I kept the suggestion as written. One gap I left open: it
+says not to infer coverage from "omissions", but does not say how to treat
+an answer that says the documents do not mention something; that is listed
+under What I'd do next.
+
+**Result (CI run, 20 Dec 2026):** with `judge_v2` every score stayed the
+same (grounding 14/14), and the judge still passed the wrong maternity
+answer (s07). The page it cited reads "Maternity Expense: it means
+treatment shall include ...", which the judge apparently treats as an
+explicit coverage clause. So the prompt change alone did not fix it; the
+real fix is upstream, in retrieving the exclusion on page 11.
+
 ## What I'd do next
 
 - Hybrid keyword (BM25) + vector retrieval and a reranker, aimed at the
   exclusion lists the eval set still misses (maternity, asthma, temporary
   disablement benefit).
-- Tighten the judge prompt so a yes/no coverage claim needs an explicit
-  coverage or exclusion clause (it passed the wrong maternity answer).
+- Tell the judge that "the documents do not say X" is not a claim to grade,
+  so honest partial answers are not penalised by `judge_v2`.
 - Layout-aware PDF parsing for the two-column health wording and its tables.
 - A second judge model, or a larger one, to reduce judge bias.
 - Streaming responses and a small web UI.

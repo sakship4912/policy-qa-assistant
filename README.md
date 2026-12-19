@@ -1,0 +1,173 @@
+# Policy Q&A Assistant
+
+Ask questions about insurance policy documents and get answers that cite the
+file and page they came from. Premium questions are answered by a tool call
+into a rate table. An eval suite checks grounding, citations, refusals and
+tool use on every pull request.
+
+**Stack:** Python 3.11+, FastAPI, Pydantic, Chroma, pypdf, Gemini API (main),
+an OpenAI-compatible API such as Groq (backup), pytest, GitHub Actions.
+
+## Architecture
+
+See [docs/architecture.md](docs/architecture.md) (GitHub renders the diagram).
+
+```
+PDFs -> pypdf pages -> 800-char chunks (1 page each) -> embeddings -> Chroma
+question -> top-k chunks -> Gemini (may call get_premium) -> JSON -> Pydantic
+         -> citation check -> answer + [file, page]       -> one JSON log line
+```
+
+## How to run it
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env            # add GEMINI_API_KEY (and BACKUP_API_KEY)
+
+python -m policy_qa.ingest --reset              # index data/policies/*.pdf
+python -m policy_qa.retrieve "Is maternity covered?"   # check retrieval
+uvicorn policy_qa.api:app --reload
+
+curl -s localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "What is the waiting period for cataract?"}'
+```
+
+Tests (no API key needed; the LLM is mocked and embeddings are a hashing stub):
+
+```bash
+ruff check . && pytest -q
+```
+
+Evals (needs keys; writes `evals/results/<timestamp>.json`):
+
+```bash
+python evals/retrieval_eval.py --k 2 4 6     # retrieval only, no key needed
+python evals/run_evals.py --note "baseline k=4"
+python evals/compare.py evals/results/<before>.json evals/results/<after>.json
+python -m policy_qa.report                    # latency, tokens, cost, errors
+```
+
+## Data
+
+`data/policies/` holds three public policy wordings downloaded from
+[IFFCO-Tokio's website](https://www.iffcotokio.co.in/policy-wordings):
+
+| File | Policy | Pages |
+|---|---|---|
+| `iffco_tokio_health_protector.pdf` | Health Protector (UIN IFFHLIP19089V021819) | 32 |
+| `iffco_tokio_private_car_package_3yr.pdf` | 3 Year Private Car Package (UIN IRDAN106RP0009V01201819) | 20 |
+| `iffco_tokio_individual_personal_accident.pdf` | Individual Personal Accident (UIN IRDAN106P0010V01200102) | 14 |
+
+Indexed as 274 chunks. The health wording uses two columns, so pypdf
+sometimes interleaves "what is covered" and "what is not covered" text on
+the same page; the eval set includes questions that hit those pages.
+
+`data/premiums.csv` is an illustrative rate table, not IFFCO-Tokio's rates.
+
+## API
+
+| Method | Path | What it does |
+|---|---|---|
+| `POST` | `/ask` | `{"question": "..."}` in; answer, citations, confidence, path (`rag`, `tool` or `refusal`), provider, latency and retrieved sources out. Send `X-Request-ID` to trace a request. Returns 503 with a safe message if every provider fails. |
+| `GET` | `/health` | Index size and configured providers. |
+
+## Eval results
+
+Run on _[date]_ against _[N]_ public policy wordings, model _[model]_, k = _[k]_.
+
+| Score | What it measures | Result |
+|---|---|---|
+| Format | Reply parses into the Pydantic model | _[ ]_ |
+| Citation accuracy | Cited pages include the expected pages (12 single + 5 two-chunk) | _[ ]_ |
+| Refusal accuracy | The 5 out-of-scope questions get "I don't know from these documents" | _[ ]/5_ |
+| Tool use | `get_premium` called with the right arguments (3 questions) | _[ ]/3_ |
+| Grounding | LLM-as-a-Judge: every claim supported by the retrieved chunks | _[ ]%_ |
+
+Judge prompt: [`policy_qa/prompts/judge_v1.txt`](policy_qa/prompts/judge_v1.txt).
+I checked 5 of its verdicts by hand: _[ ]/5 agreed_ ([evals/spot_check.md](evals/spot_check.md)).
+
+### Retrieval check (no API key needed)
+
+`python evals/retrieval_eval.py --k 4 6 8` on the 17 questions that have
+expected pages, with local MiniLM embeddings (run on 19 Dec 2026):
+
+| k | All expected pages retrieved | At least one expected page |
+|---|---|---|
+| 4 | 11/17 | 13/17 |
+| 6 | 14/17 | 15/17 |
+| 8 | 14/17 | 15/17 |
+
+Still missed at k = 6: maternity exclusion (health p11) and the temporary
+disablement benefit (personal accident p5), both inside long two-column
+exclusion and benefit tables, and the asthma exclusion (health p12).
+
+### One tuning experiment
+
+| Change | Citation accuracy | Grounding | Avg latency |
+|---|---|---|---|
+| Before: _[e.g. k = 4]_ | | | |
+| After: _[e.g. k = 6]_ | | | |
+
+## Example questions
+
+_[Paste 2 or 3 real responses from your run, including one refusal and one tool call.]_
+
+## Monitoring
+
+Each request writes one JSON line to `logs/requests.jsonl`: request ID, latency,
+input and output tokens (from the API response), estimated cost, path or tool,
+retries, fallback, dropped citations and errors. `python -m policy_qa.report`
+prints average and p95 latency, tokens per request, estimated cost per 100
+questions and error rate.
+
+Cost is an **estimate** from list prices in `policy_qa/config.py`; free-tier
+calls are not billed.
+
+| Metric | Value |
+|---|---|
+| Avg / p95 latency | _[ ]_ |
+| Tokens per request | _[ ]_ |
+| Est. cost per 100 questions | _[ ]_ |
+| Error rate / fallback rate | _[ ]_ |
+
+## Design decisions
+
+- **Grounded answers only.** The prompt allows only the retrieved passages and
+  asks for JSON with `[file, page]` citations. After the model answers, every
+  citation is checked against the pages that were actually retrieved. Invalid
+  citations are dropped; an answer left with none is replaced by the refusal,
+  because an uncited answer cannot be trusted.
+- **Chunks never cross a page.** Each chunk has exactly one page number, so a
+  citation always points at a real page. The cost: a sentence split across a
+  page break lands in two chunks.
+- **Fallbacks.** Timeouts, 429s, 5xx and invalid JSON are retried once with
+  backoff, then the backup provider is tried. Auth and bad-request errors skip
+  the retry. If every provider fails, `/ask` returns 503 with a safe message,
+  and the log line keeps every error.
+- **Tool calling.** `get_premium` is offered on every call; the model decides
+  whether to use it. The tool's result goes back to the model, which writes the
+  answer. Tool errors (such as an age outside the table) are passed back
+  rather than crashing.
+- **Testable without keys.** Providers sit behind one small interface, so the
+  unit tests and CI use a scripted fake. Only the PR eval job calls real models.
+
+## Known limitations
+
+- `pypdf` reads text PDFs only; scanned pages are skipped with a warning.
+- Tables lose their layout when extracted as text.
+- `data/premiums.csv` is illustrative sample data, not a real rate card.
+- `tests/fixtures/demo_*.pdf` are fictional documents used only by the unit tests.
+
+## Using GitHub Copilot
+
+_[One or two suggestions you rejected or corrected, and why.]_
+
+## What I'd do next
+
+_[For example: hybrid BM25 + vector search, a reranker, table-aware parsing,
+streaming responses, a small UI.]_
+
+## Licence
+
+MIT

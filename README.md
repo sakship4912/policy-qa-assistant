@@ -88,7 +88,7 @@ Results are saved by every run as `evals/results/<timestamp>.json`.
 | Tool use | `get_premium` called with the right arguments | 3/3 |
 | Grounding | LLM-as-a-Judge: every claim supported by the retrieved chunks | 14/14 judged answers |
 
-Judge prompt: [`policy_qa/prompts/judge_v1.txt`](policy_qa/prompts/judge_v1.txt).
+Judge prompt: [`policy_qa/prompts/judge_v1.txt`](policy_qa/prompts/judge_v1.txt); `judge_v2` (now the default) gave the same scores, see Using GitHub Copilot below.
 Hand spot check of 5 verdicts: 4/5 agreed ([evals/spot_check.md](evals/spot_check.md)).
 One judge miss is already known: for s07 the model said maternity **is**
 covered, citing the maternity *definition* on page 5, while the exclusion
@@ -222,6 +222,13 @@ three held, so I kept the suggestion as written. One gap I left open: it
 says not to infer coverage from "omissions", but does not say how to treat
 an answer that says the documents do not mention something; that is listed
 under What I'd do next.
+
+**Result (CI run, 20 Dec 2026):** with `judge_v2` every score stayed the
+same (grounding 14/14), and the judge still passed the wrong maternity
+answer (s07). The page it cited reads "Maternity Expense: it means
+treatment shall include ...", which the judge apparently treats as an
+explicit coverage clause. So the prompt change alone did not fix it; the
+real fix is upstream, in retrieving the exclusion on page 11.
 
 ## What I'd do next
 

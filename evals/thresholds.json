@@ -1,0 +1,7 @@
+{
+  "format": 0.95,
+  "grounding": 0.80,
+  "refusal_accuracy": 0.80,
+  "citation_accuracy": 0.60,
+  "tool_use": 0.66
+}

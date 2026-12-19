@@ -74,3 +74,16 @@ def test_report_summary(tmp_path: Path):
     assert s["est_cost_per_100_questions_usd"] == 0.04
     assert percentile([1, 2, 3, 4], 50) == 2
     json.dumps(s)
+
+
+def test_judge_rate_limit_is_retried_then_recorded_not_raised(retriever):
+    from policy_qa.llm import RetryableLLMError
+
+    chunks = retriever.retrieve("cataract", k=1)
+    ok = FakeProvider(script=[RetryableLLMError("429", retry_after=2), '{"grounded": true}'])
+    slept = []
+    assert judge_grounding(ok, "q", "a", chunks, sleep=slept.append)["grounded"] is True
+    assert slept == [3]
+    down = FakeProvider(script=[RetryableLLMError("429")] * 3)
+    v = judge_grounding(down, "q", "a", chunks, sleep=lambda s: None)
+    assert v["grounded"] is None and "unavailable" in v["reason"]

@@ -50,6 +50,7 @@ class Assistant:
         max_attempts: int = 2,
         backoff_s: float = 1.0,
         sleep: Callable[[float], None] = time.sleep,
+        max_retry_after_s: float = 60.0,
     ) -> None:
         if not providers:
             raise ValueError("at least one provider is required")
@@ -62,6 +63,7 @@ class Assistant:
         self.max_attempts = max_attempts
         self.backoff_s = backoff_s
         self.sleep = sleep
+        self.max_retry_after_s = max_retry_after_s
 
     # ---- plumbing -------------------------------------------------------
     @staticmethod
@@ -88,7 +90,11 @@ class Assistant:
                     rec.errors.append(f"{provider.name}#{attempt + 1}: {e}"[:300])
                     if attempt + 1 < self.max_attempts:
                         rec.retries += 1
-                        self.sleep(self.backoff_s * (2**attempt))
+                        wait = self.backoff_s * (2**attempt)
+                        retry_after = getattr(e, "retry_after", None)
+                        if retry_after:  # the provider told us how long to wait
+                            wait = max(wait, min(retry_after + 1, self.max_retry_after_s))
+                        self.sleep(wait)
                 except LLMError as e:  # not worth retrying on the same provider
                     last = e
                     rec.errors.append(f"{provider.name}: {e}"[:300])

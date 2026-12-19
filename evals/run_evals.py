@@ -23,7 +23,9 @@ sys.path.insert(0, str(ROOT))
 
 from policy_qa.assistant import AllProvidersFailed, Assistant, build_assistant, is_refusal  # noqa: E402
 from policy_qa.config import Settings  # noqa: E402
-from policy_qa.llm import GeminiProvider, Provider  # noqa: E402
+from policy_qa.llm import GeminiProvider, Provider, Throttle, ThrottledProvider  # noqa: E402
+from policy_qa.report import load as load_log  # noqa: E402
+from policy_qa.report import summarise  # noqa: E402
 from policy_qa.request_log import RequestLogger  # noqa: E402
 from policy_qa.scoring import (  # noqa: E402
     JUDGE_PROMPT,
@@ -106,6 +108,20 @@ def score(rows: list[dict]) -> dict:
     }
 
 
+def print_rows(rows: list[dict]) -> None:
+    """One line per question, so results can be read straight from the CI log."""
+    for r in rows:
+        marks = []
+        for key in ("citation_ok", "keywords_ok", "refusal_ok", "tool_ok"):
+            if key in r:
+                marks.append(f"{key.split('_')[0]}={'Y' if r[key] else 'N'}")
+        if r.get("judge"):
+            marks.append(f"grounded={r['judge'].get('grounded')}")
+        cited = ",".join(f"{c['file'].split('_')[2][:6]}:p{c['page']}" for c in r.get("citations", []))
+        answer = (r.get("answer") or r.get("error") or "").replace("\n", " ")[:400]
+        print(f"{r['id']:4} {r.get('path', 'error'):8} {' '.join(marks):45} [{cited}] {answer}")
+
+
 def check_thresholds(scores: dict, thresholds: dict) -> list[str]:
     failures = []
     for k, minimum in thresholds.items():
@@ -120,15 +136,33 @@ def main() -> int:
     ap.add_argument("--questions", default=str(EVAL_DIR / "questions.jsonl"))
     ap.add_argument("--limit", type=int)
     ap.add_argument("--no-judge", action="store_true")
-    ap.add_argument("--pause", type=float, default=4.0, help="seconds between questions")
+    ap.add_argument("--pause", type=float, default=0.0, help="extra seconds between questions")
+    ap.add_argument(
+        "--min-interval", type=float, default=4.5,
+        help="minimum seconds between calls to the same model (free tier: 15 requests/min)",
+    )
     ap.add_argument("--note", default="", help="free text saved with the run, e.g. 'k=6'")
     args = ap.parse_args()
 
     s = Settings()
     questions = load_questions(Path(args.questions))[: args.limit]
     assistant = build_assistant(s)
-    assistant.logger = RequestLogger(ROOT / "logs" / "eval_requests.jsonl")
+    log_path = ROOT / "logs" / "eval_requests.jsonl"
+    log_path.unlink(missing_ok=True)  # monitoring numbers below cover this run only
+    assistant.logger = RequestLogger(log_path)
     judge = None if args.no_judge else GeminiProvider(s.gemini_api_key, s.judge_model, 60)
+
+    # One throttle per model, shared by every caller of that model, so the
+    # answer calls and the judge calls together stay under the per-minute quota.
+    throttles: dict[str, Throttle] = {}
+
+    def throttled(p: Provider) -> Provider:
+        t = throttles.setdefault(p.model, Throttle(args.min_interval))
+        return ThrottledProvider(p, t)
+
+    if args.min_interval > 0:
+        assistant.providers = [throttled(p) for p in assistant.providers]
+        judge = throttled(judge) if judge else None
 
     result = run(assistant, questions, judge, pause_s=args.pause)
     thresholds = json.loads((EVAL_DIR / "thresholds.json").read_text())
@@ -149,7 +183,9 @@ def main() -> int:
     path = results_dir / f"{stamp}.json"
     path.write_text(json.dumps(out, indent=2, ensure_ascii=False))
 
+    print_rows(result["rows"])
     print(json.dumps(result["scores"], indent=2))
+    print(json.dumps({"monitoring": summarise(load_log(log_path))}, indent=2))
     print(f"saved {path.relative_to(ROOT)}")
     for f in failures:
         print("FAIL:", f)

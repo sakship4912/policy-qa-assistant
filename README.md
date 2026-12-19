@@ -74,23 +74,32 @@ the same page; the eval set includes questions that hit those pages.
 
 ## Eval results
 
-Run on _[date]_ against _[N]_ public policy wordings, model _[model]_, k = _[k]_.
+CI runs on 19 Dec 2026 (two runs at temperature 0 gave identical scores) against the three IFFCO-Tokio wordings, model
+`gemini-3.1-flash-lite` (free tier), local MiniLM embeddings, k = 6.
+Results are saved by every run as `evals/results/<timestamp>.json`.
 
 | Score | What it measures | Result |
 |---|---|---|
-| Format | Reply parses into the Pydantic model | _[ ]_ |
-| Citation accuracy | Cited pages include the expected pages (12 single + 5 two-chunk) | _[ ]_ |
-| Refusal accuracy | The 5 out-of-scope questions get "I don't know from these documents" | _[ ]/5_ |
-| Tool use | `get_premium` called with the right arguments (3 questions) | _[ ]/3_ |
-| Grounding | LLM-as-a-Judge: every claim supported by the retrieved chunks | _[ ]%_ |
+| Format | Reply parses into the Pydantic model | 25/25 |
+| Citation accuracy | Cited pages include the expected pages (12 single-page + 5 two-chunk) | 12/17 (71%): single 8/12, two-chunk 4/5 |
+| Answer keywords | Answer contains the key fact (e.g. "36 months") | 13/17 |
+| Refusal accuracy | The 5 out-of-scope questions get "I don't know from these documents" | 5/5 |
+| False refusals | Answerable questions refused | 3/17 |
+| Tool use | `get_premium` called with the right arguments | 3/3 |
+| Grounding | LLM-as-a-Judge: every claim supported by the retrieved chunks | 14/14 judged answers |
 
 Judge prompt: [`policy_qa/prompts/judge_v1.txt`](policy_qa/prompts/judge_v1.txt).
-I checked 5 of its verdicts by hand: _[ ]/5 agreed_ ([evals/spot_check.md](evals/spot_check.md)).
+Hand spot check of 5 verdicts: 4/5 agreed ([evals/spot_check.md](evals/spot_check.md)).
+One judge miss is already known: for s07 the model said maternity **is**
+covered, citing the maternity *definition* on page 5, while the exclusion
+on page 11 was never retrieved. The judge marked it grounded because the
+definition passage does mention maternity expenses. Grounding against the
+retrieved chunks cannot catch a fact that retrieval missed.
 
 ### Retrieval check (no API key needed)
 
 `python evals/retrieval_eval.py --k 4 6 8` on the 17 questions that have
-expected pages, with local MiniLM embeddings (run on 19 Dec 2026):
+expected pages:
 
 | k | All expected pages retrieved | At least one expected page |
 |---|---|---|
@@ -98,38 +107,75 @@ expected pages, with local MiniLM embeddings (run on 19 Dec 2026):
 | 6 | 14/17 | 15/17 |
 | 8 | 14/17 | 15/17 |
 
-Still missed at k = 6: maternity exclusion (health p11) and the temporary
-disablement benefit (personal accident p5), both inside long two-column
-exclusion and benefit tables, and the asthma exclusion (health p12).
+### Tuning experiment: k = 4 vs k = 6
 
-### One tuning experiment
+Same 25 questions, same model and prompt, CI runs on 19 Dec 2026.
 
-| Change | Citation accuracy | Grounding | Avg latency |
-|---|---|---|---|
-| Before: _[e.g. k = 4]_ | | | |
-| After: _[e.g. k = 6]_ | | | |
+| Score | k = 4 | k = 6 |
+|---|---|---|
+| Citation accuracy | 9/17 (53%) | 12/17 (71%) |
+| Two-chunk citation accuracy | 2/5 | 4/5 |
+| Answer keywords | 11/17 | 13/17 |
+| False refusals | 5 | 3 |
+| Refusal accuracy | 5/5 | 5/5 |
+| Grounding (judged) | 12/12 | 14/14 |
+
+k = 6 is now the default. The k = 4 run failed the CI threshold for
+citation accuracy (0.6), which is the gate working as intended.
 
 ## Example questions
 
-_[Paste 2 or 3 real responses from your run, including one refusal and one tool call.]_
+Real responses from the CI eval run (answer text as returned; citations are `[file, page]`).
+
+**Coverage question, one page**
+> Q: What is the limit on ambulance charges in the Health Protector policy?
+> A: The limit for ambulance charges is 1% of the sum insured or Rs. 2500, whichever is less, for each hospitalization.
+> Citations: `[iffco_tokio_health_protector.pdf, 15]`
+
+**Two chunks combined**
+> Q: For a car that is two and a half years old, what depreciation applies to metal parts in a repair claim, and what depreciation is used to fix the IDV for a total loss?
+> A: For a car that is two and a half years old, the depreciation rate for metal parts (categorized under "all other parts") in a repair claim is 15%. For the purpose of fixing the IDV for a Total Loss/Constructive Total Loss claim, the depreciation rate is 30%.
+> Citations: `[iffco_tokio_private_car_package_3yr.pdf, 2]`, `[iffco_tokio_private_car_package_3yr.pdf, 4]`
+
+**Not in the documents**
+> Q: What is IFFCO-Tokio's claim settlement ratio?
+> A: I don't know from these documents
+
+**Premium lookup (tool call)**
+> Q: How much would a 30-year-old pay for 10 lakh health cover?
+> Tool: `get_premium(policy_type="health", age=30, sum_insured_lakh=10)` returned 9,800
+> A: For a 30-year-old, the annual premium for a 10 lakh health cover is 9,800 INR, based on the sample premium table.
+
+**A failure worth knowing about**
+> Q: Does the Health Protector policy pay for maternity expenses?
+> A: Yes, the Health Protector policy covers maternity expenses, which include medical treatment expenses traceable to childbirth...
+> Citations: `[iffco_tokio_health_protector.pdf, 5]`
+
+Wrong: page 5 is the *definition*; maternity is excluded on page 11, which
+retrieval did not return. See the spot check above.
 
 ## Monitoring
 
 Each request writes one JSON line to `logs/requests.jsonl`: request ID, latency,
 input and output tokens (from the API response), estimated cost, path or tool,
 retries, fallback, dropped citations and errors. `python -m policy_qa.report`
-prints average and p95 latency, tokens per request, estimated cost per 100
-questions and error rate.
+prints the summary below.
 
-Cost is an **estimate** from list prices in `policy_qa/config.py`; free-tier
-calls are not billed.
+From the k = 6 CI eval run (25 requests):
 
 | Metric | Value |
 |---|---|
-| Avg / p95 latency | _[ ]_ |
-| Tokens per request | _[ ]_ |
-| Est. cost per 100 questions | _[ ]_ |
-| Error rate / fallback rate | _[ ]_ |
+| Avg / p95 latency | 4.7 s / 9.1 s (includes the 4.5 s spacing between calls that keeps the run under the free tier's 15 requests/min) |
+| Tokens per request | 1,729 (1,659 in, 70 out) |
+| Est. cost per 100 questions | $0.05 at paid list prices; $0 on the free tier |
+| Error / retry / fallback rate | 0% / 0% / 0% |
+
+Cost is an **estimate** from list prices in `policy_qa/config.py`, not billing data.
+
+The first CI run hit the free tier's 15 requests/min limit and stopped
+with a 429. The fix: calls to each model are spaced 4.5 s apart, a retry
+waits as long as the provider's `retry in Ns` says, and a judge failure is
+recorded as unscored instead of stopping the run.
 
 ## Design decisions
 
@@ -165,8 +211,14 @@ _[One or two suggestions you rejected or corrected, and why.]_
 
 ## What I'd do next
 
-_[For example: hybrid BM25 + vector search, a reranker, table-aware parsing,
-streaming responses, a small UI.]_
+- Hybrid keyword (BM25) + vector retrieval and a reranker, aimed at the
+  exclusion lists the eval set still misses (maternity, asthma, temporary
+  disablement benefit).
+- Tighten the judge prompt so a yes/no coverage claim needs an explicit
+  coverage or exclusion clause (it passed the wrong maternity answer).
+- Layout-aware PDF parsing for the two-column health wording and its tables.
+- A second judge model, or a larger one, to reduce judge bias.
+- Streaming responses and a small web UI.
 
 ## Licence
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from .llm import Provider
+import time
+
+from .llm import LLMError, Provider, RetryableLLMError
 from .prompting import InvalidOutputError, format_context, load_prompt, parse_json_object
 from .retrieve import RetrievedChunk
 
@@ -34,12 +36,25 @@ def tool_correct(expected: dict, actual: dict | None) -> bool:
 
 
 def judge_grounding(
-    judge: Provider, question: str, answer: str, chunks: list[RetrievedChunk]
+    judge: Provider, question: str, answer: str, chunks: list[RetrievedChunk],
+    attempts: int = 3, sleep=time.sleep,
 ) -> dict:
+    """Ask the judge model for a verdict. A judge failure is recorded as
+    grounded=None (not scored) instead of stopping the whole eval run."""
     prompt = load_prompt(JUDGE_PROMPT).format(
         context=format_context(chunks), question=question, answer=answer
     )
-    r = judge.generate("You are a strict, careful grader.", prompt, json_mode=True)
+    r = None
+    for attempt in range(attempts):
+        try:
+            r = judge.generate("You are a strict, careful grader.", prompt, json_mode=True)
+            break
+        except RetryableLLMError as e:
+            if attempt + 1 == attempts:
+                return {"grounded": None, "reason": f"judge unavailable: {e}"[:300]}
+            sleep(min((e.retry_after or 5) + 1, 60))
+        except LLMError as e:
+            return {"grounded": None, "reason": f"judge error: {e}"[:300]}
     try:
         verdict = parse_json_object(r.text)
     except InvalidOutputError as e:

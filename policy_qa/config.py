@@ -43,7 +43,7 @@ class Settings:
         default_factory=lambda: os.getenv("BACKUP_MODEL", "llama-3.3-70b-versatile")
     )
     embeddings: str = field(default_factory=lambda: os.getenv("EMBEDDINGS", "local"))
-    top_k: int = field(default_factory=lambda: int(os.getenv("TOP_K", "4")))
+    top_k: int = field(default_factory=lambda: int(os.getenv("TOP_K", "6")))
     llm_timeout_s: float = field(default_factory=lambda: float(os.getenv("LLM_TIMEOUT_S", "20")))
     chroma_dir: Path = field(
         default_factory=lambda: Path(os.getenv("CHROMA_DIR", str(ROOT / "chroma_db")))

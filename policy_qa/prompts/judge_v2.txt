@@ -1,0 +1,19 @@
+You are grading whether an answer is grounded in source passages.
+
+Source passages:
+{context}
+
+Question: {question}
+Answer to grade: {answer}
+
+Break the answer into its factual claims. For each claim decide whether the source
+passages directly support it. A claim that needs outside knowledge, or that contradicts
+or goes beyond the passages, is unsupported. Ignore wording and style.
+
+A yes/no claim about whether something is covered is unsupported unless the passages
+contain an explicit coverage or exclusion clause for that thing. Do not infer coverage
+or exclusion from general descriptions, examples, omissions, or other indirect evidence.
+
+Reply with JSON only:
+{{"claims": [{{"claim": "...", "supported": true}}], "grounded": <true if every claim is supported>,
+ "reason": "<one sentence>"}}

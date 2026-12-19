@@ -118,7 +118,7 @@ def print_rows(rows: list[dict]) -> None:
         if r.get("judge"):
             marks.append(f"grounded={r['judge'].get('grounded')}")
         cited = ",".join(f"{c['file'].split('_')[2][:6]}:p{c['page']}" for c in r.get("citations", []))
-        answer = (r.get("answer") or r.get("error") or "").replace("\n", " ")[:90]
+        answer = (r.get("answer") or r.get("error") or "").replace("\n", " ")[:400]
         print(f"{r['id']:4} {r.get('path', 'error'):8} {' '.join(marks):45} [{cited}] {answer}")
 
 

@@ -9,6 +9,9 @@ token counts reported by the API. Errors are mapped to two types:
 from __future__ import annotations
 
 import json
+import re
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -21,7 +24,17 @@ class LLMError(Exception):
 
 
 class RetryableLLMError(LLMError):
-    pass
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after  # seconds the provider asked us to wait, if it said
+
+
+_RETRY_IN = re.compile(r"retry in ([0-9.]+)s", re.IGNORECASE)
+
+
+def parse_retry_after(text: str | None) -> float | None:
+    m = _RETRY_IN.search(text or "")
+    return float(m.group(1)) if m else None
 
 
 @dataclass
@@ -85,7 +98,9 @@ class GeminiProvider:
             raise RetryableLLMError(f"gemini timeout: {e}") from e
         except errors.APIError as e:
             if e.code in (408, 429) or (e.code or 0) >= 500:
-                raise RetryableLLMError(f"gemini {e.code}: {e.message}") from e
+                raise RetryableLLMError(
+                    f"gemini {e.code}: {e.message}", retry_after=parse_retry_after(e.message)
+                ) from e
             raise LLMError(f"gemini {e.code}: {e.message}") from e
         except httpx.HTTPError as e:
             raise RetryableLLMError(f"gemini network error: {e}") from e
@@ -138,7 +153,11 @@ class OpenAICompatProvider:
         except httpx.HTTPError as e:
             raise RetryableLLMError(f"{self.name} network error: {e}") from e
         if r.status_code in (408, 429) or r.status_code >= 500:
-            raise RetryableLLMError(f"{self.name} {r.status_code}: {r.text[:200]}")
+            ra = r.headers.get("retry-after")
+            raise RetryableLLMError(
+                f"{self.name} {r.status_code}: {r.text[:200]}",
+                retry_after=float(ra) if ra and ra.replace(".", "", 1).isdigit() else None,
+            )
         if r.status_code >= 400:
             raise LLMError(f"{self.name} {r.status_code}: {r.text[:200]}")
         data = r.json()
@@ -158,6 +177,38 @@ class OpenAICompatProvider:
             output_tokens=usage.get("completion_tokens", 0),
             provider=self.name, model=self.model,
         )
+
+
+class Throttle:
+    """Keeps calls at least `min_interval_s` apart, e.g. 4.5 s for a 15 requests/min free tier.
+
+    Share one Throttle between every provider that uses the same quota (the
+    answer model and the judge, when they are the same model).
+    """
+
+    def __init__(self, min_interval_s: float, clock=time.monotonic, sleep=time.sleep) -> None:
+        self.min_interval_s = min_interval_s
+        self._clock, self._sleep = clock, sleep
+        self._next = 0.0
+        self._lock = threading.Lock()
+
+    def wait(self) -> None:
+        with self._lock:
+            now = self._clock()
+            if now < self._next:
+                self._sleep(self._next - now)
+                now = self._next
+            self._next = now + self.min_interval_s
+
+
+class ThrottledProvider:
+    def __init__(self, inner: Provider, throttle: Throttle) -> None:
+        self.inner, self.throttle = inner, throttle
+        self.name, self.model = inner.name, inner.model
+
+    def generate(self, system, prompt, tools=None, json_mode=False) -> LLMResult:
+        self.throttle.wait()
+        return self.inner.generate(system, prompt, tools=tools, json_mode=json_mode)
 
 
 @dataclass

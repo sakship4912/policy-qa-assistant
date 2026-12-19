@@ -77,3 +77,30 @@ def test_gemini_reads_tool_call_and_usage():
             text=None)
     r = gemini_with(ok).generate("sys", "q", tools=[GET_PREMIUM_SCHEMA])
     assert r.tool_call.args == {"age": 30} and r.input_tokens == 50
+
+
+def test_gemini_429_carries_retry_after():
+    def boom(**kw):
+        raise errors.APIError(429, {"error": {"message": "Quota exceeded. Please retry in 17.6s.",
+                                              "status": "RESOURCE_EXHAUSTED"}})
+    with pytest.raises(RetryableLLMError) as info:
+        gemini_with(boom).generate("sys", "q")
+    assert info.value.retry_after == 17.6
+
+
+def test_throttle_spaces_calls():
+    from policy_qa.llm import Throttle
+
+    now = [100.0]
+    slept = []
+
+    def sleep(s):
+        slept.append(round(s, 2))
+        now[0] += s
+
+    t = Throttle(4.5, clock=lambda: now[0], sleep=sleep)
+    t.wait()
+    now[0] += 1.0
+    t.wait()
+    t.wait()
+    assert slept == [3.5, 4.5]

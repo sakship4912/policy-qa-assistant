@@ -205,13 +205,31 @@ recorded as unscored instead of stopping the run.
 - `data/premiums.csv` is illustrative sample data, not a real rate card.
 - `tests/fixtures/demo_*.pdf` are fictional documents used only by the unit tests.
 
+## Using GitHub Copilot
+
+The grounding judge's second prompt, [`judge_v2.txt`](policy_qa/prompts/judge_v2.txt),
+was drafted with GitHub Copilot Chat in VS Code (Ask mode). The spot check
+had shown the judge passing a wrong answer ("maternity is covered", based on
+a definition page), so I asked Copilot to make a yes/no coverage claim count
+as unsupported unless the passages contain an explicit coverage or exclusion
+clause, and to keep the placeholders, the escaped `{{ }}` braces and the JSON
+keys the same.
+
+Before keeping it I checked that `{context}`, `{question}` and `{answer}`
+were intact, that every literal brace was still doubled (a single brace
+breaks Python's `str.format`), and that the output keys were unchanged. All
+three held, so I kept the suggestion as written. One gap I left open: it
+says not to infer coverage from "omissions", but does not say how to treat
+an answer that says the documents do not mention something; that is listed
+under What I'd do next.
+
 ## What I'd do next
 
 - Hybrid keyword (BM25) + vector retrieval and a reranker, aimed at the
   exclusion lists the eval set still misses (maternity, asthma, temporary
   disablement benefit).
-- Tighten the judge prompt so a yes/no coverage claim needs an explicit
-  coverage or exclusion clause (it passed the wrong maternity answer).
+- Tell the judge that "the documents do not say X" is not a claim to grade,
+  so honest partial answers are not penalised by `judge_v2`.
 - Layout-aware PDF parsing for the two-column health wording and its tables.
 - A second judge model, or a larger one, to reduce judge bias.
 - Streaming responses and a small web UI.

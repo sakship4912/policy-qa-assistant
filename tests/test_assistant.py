@@ -135,3 +135,11 @@ def test_all_providers_fail(make_assistant, tmp_path):
         make_assistant(main, backup).ask("cataract waiting period?")
     rec = read_log(tmp_path)[0]
     assert rec["status"] == "error" and len(rec["errors"]) == 4
+
+
+def test_retry_waits_as_long_as_the_provider_asks(make_assistant):
+    sleeps = []
+    p = FakeProvider(script=[RetryableLLMError("429", retry_after=17.6),
+                             answer_json("24 months.", [(HEALTH, 3)])])
+    make_assistant(p, sleep=sleeps.append).ask("cataract waiting period?")
+    assert sleeps == [18.6]

@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 from policy_qa.assistant import AllProvidersFailed, Assistant, build_assistant, is_refusal  # noqa: E402
 from policy_qa.config import Settings  # noqa: E402
-from policy_qa.llm import GeminiProvider, Provider  # noqa: E402
+from policy_qa.llm import GeminiProvider, Provider, Throttle, ThrottledProvider  # noqa: E402
 from policy_qa.request_log import RequestLogger  # noqa: E402
 from policy_qa.scoring import (  # noqa: E402
     JUDGE_PROMPT,
@@ -120,7 +120,11 @@ def main() -> int:
     ap.add_argument("--questions", default=str(EVAL_DIR / "questions.jsonl"))
     ap.add_argument("--limit", type=int)
     ap.add_argument("--no-judge", action="store_true")
-    ap.add_argument("--pause", type=float, default=4.0, help="seconds between questions")
+    ap.add_argument("--pause", type=float, default=0.0, help="extra seconds between questions")
+    ap.add_argument(
+        "--min-interval", type=float, default=4.5,
+        help="minimum seconds between calls to the same model (free tier: 15 requests/min)",
+    )
     ap.add_argument("--note", default="", help="free text saved with the run, e.g. 'k=6'")
     args = ap.parse_args()
 
@@ -129,6 +133,18 @@ def main() -> int:
     assistant = build_assistant(s)
     assistant.logger = RequestLogger(ROOT / "logs" / "eval_requests.jsonl")
     judge = None if args.no_judge else GeminiProvider(s.gemini_api_key, s.judge_model, 60)
+
+    # One throttle per model, shared by every caller of that model, so the
+    # answer calls and the judge calls together stay under the per-minute quota.
+    throttles: dict[str, Throttle] = {}
+
+    def throttled(p: Provider) -> Provider:
+        t = throttles.setdefault(p.model, Throttle(args.min_interval))
+        return ThrottledProvider(p, t)
+
+    if args.min_interval > 0:
+        assistant.providers = [throttled(p) for p in assistant.providers]
+        judge = throttled(judge) if judge else None
 
     result = run(assistant, questions, judge, pause_s=args.pause)
     thresholds = json.loads((EVAL_DIR / "thresholds.json").read_text())

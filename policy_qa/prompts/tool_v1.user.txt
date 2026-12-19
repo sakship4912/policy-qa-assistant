@@ -1,0 +1,8 @@
+The user asked: {question}
+
+You called {tool_name} with {tool_args} and it returned:
+{tool_result}
+
+Answer the user's question using only that tool result. Mention that the rate comes from
+the sample premium table. Reply with JSON only:
+{{"answer": "<short answer>", "citations": [], "confidence": <0.0-1.0>}}

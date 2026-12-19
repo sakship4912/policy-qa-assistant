@@ -1,0 +1,15 @@
+You are grading whether an answer is grounded in source passages.
+
+Source passages:
+{context}
+
+Question: {question}
+Answer to grade: {answer}
+
+Break the answer into its factual claims. For each claim decide whether the source
+passages directly support it. A claim that needs outside knowledge, or that contradicts
+or goes beyond the passages, is unsupported. Ignore wording and style.
+
+Reply with JSON only:
+{{"claims": [{{"claim": "...", "supported": true}}], "grounded": <true if every claim is supported>,
+ "reason": "<one sentence>"}}

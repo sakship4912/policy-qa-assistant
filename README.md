@@ -74,7 +74,7 @@ the same page; the eval set includes questions that hit those pages.
 
 ## Eval results
 
-CI run on 19 Dec 2026 against the three IFFCO-Tokio wordings, model
+CI runs on 19 Dec 2026 (two runs at temperature 0 gave identical scores) against the three IFFCO-Tokio wordings, model
 `gemini-3.1-flash-lite` (free tier), local MiniLM embeddings, k = 6.
 Results are saved by every run as `evals/results/<timestamp>.json`.
 
@@ -89,7 +89,7 @@ Results are saved by every run as `evals/results/<timestamp>.json`.
 | Grounding | LLM-as-a-Judge: every claim supported by the retrieved chunks | 14/14 judged answers |
 
 Judge prompt: [`policy_qa/prompts/judge_v1.txt`](policy_qa/prompts/judge_v1.txt).
-Hand spot check: _[ ]/5 agreed_ ([evals/spot_check.md](evals/spot_check.md)).
+Hand spot check of 5 verdicts: 4/5 agreed ([evals/spot_check.md](evals/spot_check.md)).
 One judge miss is already known: for s07 the model said maternity **is**
 covered, citing the maternity *definition* on page 5, while the exclusion
 on page 11 was never retrieved. The judge marked it grounded because the
@@ -125,7 +125,34 @@ citation accuracy (0.6), which is the gate working as intended.
 
 ## Example questions
 
-_[Paste 2 or 3 real responses from your run, including one refusal and one tool call.]_
+Real responses from the CI eval run (answer text as returned; citations are `[file, page]`).
+
+**Coverage question, one page**
+> Q: What is the limit on ambulance charges in the Health Protector policy?
+> A: The limit for ambulance charges is 1% of the sum insured or Rs. 2500, whichever is less, for each hospitalization.
+> Citations: `[iffco_tokio_health_protector.pdf, 15]`
+
+**Two chunks combined**
+> Q: For a car that is two and a half years old, what depreciation applies to metal parts in a repair claim, and what depreciation is used to fix the IDV for a total loss?
+> A: For a car that is two and a half years old, the depreciation rate for metal parts (categorized under "all other parts") in a repair claim is 15%. For the purpose of fixing the IDV for a Total Loss/Constructive Total Loss claim, the depreciation rate is 30%.
+> Citations: `[iffco_tokio_private_car_package_3yr.pdf, 2]`, `[iffco_tokio_private_car_package_3yr.pdf, 4]`
+
+**Not in the documents**
+> Q: What is IFFCO-Tokio's claim settlement ratio?
+> A: I don't know from these documents
+
+**Premium lookup (tool call)**
+> Q: How much would a 30-year-old pay for 10 lakh health cover?
+> Tool: `get_premium(policy_type="health", age=30, sum_insured_lakh=10)` returned 9,800
+> A: For a 30-year-old, the annual premium for a 10 lakh health cover is 9,800 INR, based on the sample premium table.
+
+**A failure worth knowing about**
+> Q: Does the Health Protector policy pay for maternity expenses?
+> A: Yes, the Health Protector policy covers maternity expenses, which include medical treatment expenses traceable to childbirth...
+> Citations: `[iffco_tokio_health_protector.pdf, 5]`
+
+Wrong: page 5 is the *definition*; maternity is excluded on page 11, which
+retrieval did not return. See the spot check above.
 
 ## Monitoring
 
@@ -184,8 +211,14 @@ _[One or two suggestions you rejected or corrected, and why.]_
 
 ## What I'd do next
 
-_[For example: hybrid BM25 + vector search, a reranker, table-aware parsing,
-streaming responses, a small UI.]_
+- Hybrid keyword (BM25) + vector retrieval and a reranker, aimed at the
+  exclusion lists the eval set still misses (maternity, asthma, temporary
+  disablement benefit).
+- Tighten the judge prompt so a yes/no coverage claim needs an explicit
+  coverage or exclusion clause (it passed the wrong maternity answer).
+- Layout-aware PDF parsing for the two-column health wording and its tables.
+- A second judge model, or a larger one, to reduce judge bias.
+- Streaming responses and a small web UI.
 
 ## Licence
 

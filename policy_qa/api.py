@@ -9,9 +9,10 @@ import logging
 import re
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from .assistant import AllProvidersFailed, Assistant, build_assistant
 from .schemas import AskRequest, AskResponse, ErrorResponse
@@ -40,6 +41,10 @@ def create_app(assistant: Assistant | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["X-Request-ID"] = rid
         return response
+
+    @app.get("/", include_in_schema=False)
+    def home() -> FileResponse:
+        return FileResponse(Path(__file__).parent / "static" / "index.html")
 
     @app.get("/health")
     def health(request: Request) -> dict:

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policy Q&amp;A Assistant</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1c1c1c; --muted:#6b6b6b; --line:#e3e3df; --accent:#1f5eff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:760px; margin:0 auto; padding:40px 20px 60px; }
+  h1 { font-size:1.6rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  form { display:flex; gap:8px; }
+  textarea { flex:1; resize:vertical; min-height:52px; padding:12px; font:inherit; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+  button { padding:0 20px; font:inherit; font-weight:600; color:#fff; background:var(--accent); border:0; border-radius:10px; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:wait; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 28px; }
+  .chip { font-size:.88rem; padding:6px 12px; border:1px solid var(--line); border-radius:999px; background:var(--card); cursor:pointer; color:var(--ink); font-weight:400; }
+  .qa { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:16px; }
+  .q { font-weight:600; margin-bottom:8px; }
+  .a { white-space:pre-wrap; }
+  .meta { margin-top:12px; font-size:.85rem; color:var(--muted); }
+  .cite { display:inline-block; margin:6px 6px 0 0; padding:2px 8px; border-radius:6px; background:#eef2ff; color:#2a3a8a; font-size:.82rem; }
+  .err { color:#b42318; }
+  .hint { font-size:.85rem; color:var(--muted); margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Policy Q&amp;A Assistant</h1>
+  <p class="sub">Ask about the IFFCO Tokio health, personal accident and car insurance policies. Every answer cites the PDF page it came from.</p>
+  <form id="f">
+    <textarea id="q" maxlength="500" placeholder="e.g. What is the waiting period for pre-existing diseases?" required></textarea>
+    <button id="b" type="submit">Ask</button>
+  </form>
+  <div class="hint">The first question after a quiet spell can take up to a minute while the server wakes up.</div>
+  <div class="chips" id="chips"></div>
+  <div id="out"></div>
+</main>
+<script>
+  const examples = [
+    "What is the waiting period for pre-existing diseases?",
+    "Is maternity covered?",
+    "What does the personal accident policy pay for permanent total disability?",
+    "Is engine damage from water covered in the car policy?"
+  ];
+  const $ = (id) => document.getElementById(id);
+  const chips = $("chips");
+  for (const ex of examples) {
+    const c = document.createElement("button");
+    c.type = "button"; c.className = "chip"; c.textContent = ex;
+    c.addEventListener("click", () => { $("q").value = ex; ask(ex); });
+    chips.appendChild(c);
+  }
+  $("f").addEventListener("submit", (e) => { e.preventDefault(); ask($("q").value.trim()); });
+  $("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("f").requestSubmit(); } });
+
+  async function ask(question) {
+    if (question.length < 3) return;
+    const card = document.createElement("div"); card.className = "qa";
+    const q = document.createElement("div"); q.className = "q"; q.textContent = question;
+    const a = document.createElement("div"); a.className = "a"; a.textContent = "Thinking…";
+    card.append(q, a); $("out").prepend(card);
+    $("b").disabled = true;
+    try {
+      const r = await fetch("/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { a.className = "a err"; a.textContent = j.error || (j.detail ? "Please enter a question between 3 and 500 characters." : "Something went wrong. Please try again."); return; }
+      a.textContent = j.answer;
+      const meta = document.createElement("div"); meta.className = "meta";
+      for (const c of j.citations || []) {
+        const s = document.createElement("span"); s.className = "cite";
+        s.textContent = c.file.replace(/\.pdf$/, "").replace(/_/g, " ") + ", p. " + c.page;
+        meta.appendChild(s);
+      }
+      const t = document.createElement("div");
+      t.textContent = (j.latency_ms / 1000).toFixed(1) + "s";
+      meta.appendChild(t);
+      card.appendChild(meta);
+    } catch (e) {
+      a.className = "a err"; a.textContent = "Could not reach the server. Please try again.";
+    } finally { $("b").disabled = false; }
+  }
+</script>
+</body>
+</html>

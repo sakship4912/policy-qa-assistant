@@ -5,6 +5,9 @@ file and page they came from. Premium questions are answered by a tool call
 into a rate table. An eval suite checks grounding, citations, refusals and
 tool use on every pull request.
 
+**Live demo:** https://policy-qa-assistant-f92l.onrender.com
+(free Render instance, so the first question after a quiet spell can take up to a minute)
+
 **Stack:** Python 3.11+, FastAPI, Pydantic, Chroma, pypdf, Gemini API (main),
 an OpenAI-compatible API such as Groq (backup), pytest, GitHub Actions.
 
@@ -18,6 +21,14 @@ question -> top-k chunks -> Gemini (may call get_premium) -> JSON -> Pydantic
          -> citation check -> answer + [file, page]       -> one JSON log line
 ```
 
+## Deployment
+
+Hosted on Render's free plan as a Python web service:
+
+- Build: `pip install -r requirements.txt && python -m policy_qa.ingest --reset`
+- Start: `uvicorn policy_qa.api:app --host 0.0.0.0 --port $PORT`
+- Environment: `GEMINI_API_KEY`, `PYTHON_VERSION=3.12.8`
+
 ## How to run it
 
 ```bash
@@ -27,7 +38,7 @@ cp .env.example .env            # add GEMINI_API_KEY (and BACKUP_API_KEY)
 
 python -m policy_qa.ingest --reset              # index data/policies/*.pdf
 python -m policy_qa.retrieve "Is maternity covered?"   # check retrieval
-uvicorn policy_qa.api:app --reload
+uvicorn policy_qa.api:app --reload     # web page at http://localhost:8000
 
 curl -s localhost:8000/ask -H 'content-type: application/json' \
   -d '{"question": "What is the waiting period for cataract?"}'

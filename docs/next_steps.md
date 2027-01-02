@@ -1,6 +1,6 @@
 # What is left to do by hand
 
-Done: real policy wordings, 25-question eval set, CI with unit tests on every
+Done: security checks and an attack suite, real policy wordings, 25-question eval set, CI with unit tests on every
 push and the eval suite on pull requests, real eval numbers, the k = 4 vs
 k = 6 tuning experiment, monitoring numbers, and a 5-verdict judge spot check.
 

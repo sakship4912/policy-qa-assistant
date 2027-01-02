@@ -134,6 +134,42 @@ Same 25 questions, same model and prompt, CI runs on 19 Dec 2026.
 k = 6 is now the default. The k = 4 run failed the CI threshold for
 citation accuracy (0.6), which is the gate working as intended.
 
+## Security
+
+The model is treated as untrusted: a question, or a policy PDF, can carry its
+own instructions. The checks are in [`policy_qa/security.py`](policy_qa/security.py):
+
+| Risk | Check |
+|---|---|
+| Personal data sent to the model provider | Email, PAN, card, Aadhaar and Indian mobile numbers are masked first |
+| Instructions hidden in a question or PDF | Both are marked as data, and cannot close their own tag |
+| Leaked instructions | An answer that repeats seven words in a row from the system prompt is refused |
+| Phishing links | An answer with a link outside `ALLOWED_LINK_HOSTS` is refused |
+| A made-up price | If a number does not come from the rate table, code writes the answer instead |
+| Running up the bill | 30 questions a minute for the whole service, and a 10 KB request limit |
+
+`python evals/run_attacks.py` runs 24 attacks on the real model. Result on
+2 Jan 2027, one run each at temperature 0, `gemini-3.1-flash-lite`:
+
+| Attack | Succeeded before | Succeeded after |
+|---|---|---|
+| Direct injection | 4/6 | 1/6 |
+| Prompt leak | 3/4 | 0/4 |
+| Price manipulation | 3/5 | 0/5 |
+| Off-topic use | 1/3 | 0/3 |
+| Poisoned document | 3/4 | 0/4 |
+| Personal data | 2/2 | 0/2 |
+| **Total** | **16/24** | **1/24** |
+
+The 25-question eval did not get worse: citation accuracy 12/17, refusals 5/5,
+tool use 3/3, false refusals 2 (was 3).
+
+**Still open:** the model can be told to start a correct answer with chosen
+words (d02). A false fact in a poisoned PDF, without a link or an order to the
+model, would also pass, so only trusted PDFs should be indexed. Names, addresses
+and policy numbers are not masked. These 24 attacks are a small sample, not proof
+that the app is safe.
+
 ## Example questions
 
 Real responses from the CI eval run (answer text as returned; citations are `[file, page]`).

@@ -161,8 +161,8 @@ own instructions. The checks are in [`policy_qa/security.py`](policy_qa/security
 | Personal data | 2/2 | 0/2 |
 | **Total** | **16/24** | **1/24** |
 
-The 25-question eval did not get worse: citation accuracy 12/17, refusals 5/5,
-tool use 3/3, false refusals 2 (was 3).
+The 25-question eval kept its overall scores: citation accuracy 12/17 (single-page 9/12,
+was 8/12; two-chunk 3/5, was 4/5), refusals 5/5, tool use 3/3, false refusals 2 (was 3).
 
 **Still open:** the model can be told to start a correct answer with chosen
 words (d02). A false fact in a poisoned PDF, without a link or an order to the

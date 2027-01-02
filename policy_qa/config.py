@@ -58,7 +58,16 @@ class Settings:
     log_path: Path = field(
         default_factory=lambda: Path(os.getenv("LOG_PATH", str(ROOT / "logs" / "requests.jsonl")))
     )
-    prompt_version: str = field(default_factory=lambda: os.getenv("PROMPT_VERSION", "answer_v1"))
+    prompt_version: str = field(default_factory=lambda: os.getenv("PROMPT_VERSION", "answer_v2"))
+    allowed_link_hosts: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            h.strip().lower()
+            for h in os.getenv("ALLOWED_LINK_HOSTS", "iffcotokio.co.in").split(",") if h.strip()
+        )
+    )
+    max_questions_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("MAX_QUESTIONS_PER_MINUTE", "30"))
+    )
 
 
 def estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float | None:

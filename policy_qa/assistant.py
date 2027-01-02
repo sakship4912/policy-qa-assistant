@@ -1,6 +1,7 @@
 """The question-answering pipeline.
 
-retrieve -> model (may call get_premium) -> validate JSON -> check citations -> log
+mask personal data -> retrieve -> model (may call get_premium) -> validate JSON
+-> check citations, links, leaks and tool numbers -> log
 
 Every model call goes through `_call_with_fallback`: on a timeout, rate limit,
 5xx or invalid JSON it retries once with backoff, then moves to the backup
@@ -23,6 +24,14 @@ from .prompting import InvalidOutputError, format_context, load_prompt, parse_an
 from .request_log import RequestLogger, RequestRecord
 from .retrieve import RetrievedChunk, Retriever
 from .schemas import AskResponse, Citation, LLMAnswer, ToolCallInfo
+from .security import (
+    has_unknown_link,
+    leaks_prompt,
+    matches_tool_result,
+    redact,
+    strip_tags,
+    tool_answer,
+)
 from .tools import GET_PREMIUM_SCHEMA, ToolError
 
 log = logging.getLogger(__name__)
@@ -46,11 +55,12 @@ class Assistant:
         tools: dict[str, Callable[..., dict]],
         logger: RequestLogger | None = None,
         top_k: int = 4,
-        prompt_version: str = "answer_v1",
+        prompt_version: str = "answer_v2",
         max_attempts: int = 2,
         backoff_s: float = 1.0,
         sleep: Callable[[float], None] = time.sleep,
         max_retry_after_s: float = 60.0,
+        allowed_link_hosts: tuple[str, ...] = (),
     ) -> None:
         if not providers:
             raise ValueError("at least one provider is required")
@@ -64,6 +74,7 @@ class Assistant:
         self.backoff_s = backoff_s
         self.sleep = sleep
         self.max_retry_after_s = max_retry_after_s
+        self.allowed_link_hosts = allowed_link_hosts
 
     # ---- plumbing -------------------------------------------------------
     @staticmethod
@@ -110,10 +121,11 @@ class Assistant:
         )
         t0 = time.perf_counter()
         try:
+            question = strip_tags(redact(question))
             chunks = self.retriever.retrieve(question, k=self.top_k)
             system = load_prompt(f"{self.prompt_version}.system")
             user = load_prompt(f"{self.prompt_version}.user").format(
-                context=format_context(chunks), question=question
+                context=strip_tags(format_context(chunks)), question=question
             )
 
             def first_step(p: Provider) -> LLMResult:
@@ -135,6 +147,9 @@ class Assistant:
             else:
                 ans = parse_answer(r1.text)
                 ans, citations, path = self._check_citations(rec, ans, chunks)
+                if path == "rag" and self._unsafe(ans.answer, system):
+                    rec.errors.append("answer blocked: unknown link or quoted instructions")
+                    ans, citations, path = self._refuse(), [], "refusal"
 
             rec.path, rec.tool = path, (tool_info.name if tool_info else None)
             return AskResponse(
@@ -177,7 +192,17 @@ class Assistant:
             return parse_answer(r.text)
 
         ans = self._call_with_fallback(rec, second_step)
+        if self._unsafe(ans.answer, system) or not matches_tool_result(ans.answer, call.args, result):
+            rec.errors.append("tool answer did not match the tool result; rewritten in code")
+            ans = ans.model_copy(update={"answer": tool_answer(result)})
         return ans, ToolCallInfo(name=call.name, args=call.args, result=result)
+
+    def _unsafe(self, answer: str, system: str) -> bool:
+        return has_unknown_link(answer, self.allowed_link_hosts) or leaks_prompt(answer, system)
+
+    @staticmethod
+    def _refuse() -> LLMAnswer:
+        return LLMAnswer(answer=REFUSAL_TEXT, citations=[], confidence=0.0)
 
     @staticmethod
     def _check_citations(
@@ -198,7 +223,7 @@ class Assistant:
         rec.citations_dropped = len(ans.citations) - len(kept)
         if not kept:
             rec.errors.append("answer had no valid citation; replaced with refusal")
-            return LLMAnswer(answer=REFUSAL_TEXT, citations=[], confidence=0.0), [], "refusal"
+            return Assistant._refuse(), [], "refusal"
         return ans, kept, "rag"
 
 
@@ -228,4 +253,5 @@ def build_assistant(s: Settings | None = None) -> Assistant:
         logger=RequestLogger(s.log_path),
         top_k=s.top_k,
         prompt_version=s.prompt_version,
+        allowed_link_hosts=s.allowed_link_hosts,
     )

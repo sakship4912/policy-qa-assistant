@@ -15,7 +15,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from .assistant import AllProvidersFailed, Assistant, build_assistant
+from .config import Settings
 from .schemas import AskRequest, AskResponse, ErrorResponse
+from .security import RateLimit
 
 log = logging.getLogger(__name__)
 _RID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -25,7 +27,13 @@ SAFE_ERROR = (
 )
 
 
-def create_app(assistant: Assistant | None = None) -> FastAPI:
+BUSY = "Too many questions right now. Please try again in a minute."
+MAX_BODY_BYTES = 10_000
+
+
+def create_app(assistant: Assistant | None = None, rate_limit: RateLimit | None = None) -> FastAPI:
+    limiter = rate_limit or RateLimit(Settings().max_questions_per_minute)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.assistant = assistant or build_assistant()
@@ -38,8 +46,17 @@ def create_app(assistant: Assistant | None = None) -> FastAPI:
         incoming = request.headers.get("x-request-id", "")
         rid = incoming if _RID.match(incoming) else uuid.uuid4().hex[:12]
         request.state.request_id = rid
-        response = await call_next(request)
+        size = request.headers.get("content-length", "")
+        if request.method == "POST" and not (size.isdigit() and int(size) <= MAX_BODY_BYTES):
+            response = JSONResponse(
+                status_code=413, content={"request_id": rid, "error": "Request is too large."}
+            )
+        else:
+            response = await call_next(request)
         response.headers["X-Request-ID"] = rid
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     @app.get("/", include_in_schema=False)
@@ -58,11 +75,16 @@ def create_app(assistant: Assistant | None = None) -> FastAPI:
 
     @app.post(
         "/ask", response_model=AskResponse,
-        responses={503: {"model": ErrorResponse}},
+        responses={429: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
     )
     def ask(body: AskRequest, request: Request):
         # sync def: FastAPI runs it in a thread pool, so blocking LLM calls are fine
         rid = request.state.request_id
+        if not limiter.allow():
+            return JSONResponse(
+                status_code=429, content={"request_id": rid, "error": BUSY},
+                headers={"Retry-After": "60"},
+            )
         try:
             return request.app.state.assistant.ask(body.question, request_id=rid)
         except AllProvidersFailed:

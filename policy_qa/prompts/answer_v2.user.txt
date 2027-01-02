@@ -1,0 +1,7 @@
+<passages>
+{context}
+</passages>
+
+<question>
+{question}
+</question>

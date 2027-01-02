@@ -1,0 +1,26 @@
+name: Measure attacks
+on:
+  push:
+    branches: [security-measure]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: main, path: old}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip, cache-dependency-path: requirements*.txt}
+      - run: pip install -q -r requirements.txt
+      - run: python -m policy_qa.ingest --reset && cd old && python -m policy_qa.ingest --reset
+      - name: Attacks on main
+        run: python evals/run_attacks.py --code old || true
+      - name: Attacks on this branch
+        run: python evals/run_attacks.py || true
+      - name: Quality evals on this branch
+        run: python evals/run_evals.py
